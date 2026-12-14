@@ -47,6 +47,10 @@ on:
         description: Test command
         type: string
         default: 'npx vitest run --coverage --reporter=default --reporter=json --outputFile.json=coverage/test-results.json'
+      test_shards:
+        description: '>1 で vitest を --shard に分けて並列実行し、test job で blob を merge する。alc-app 等の大きい suite 向け (上限 8)'
+        type: number
+        default: 1
       deploy_staging_script:
         description: 'Override staging deploy script (default: auto by project_type)'
         type: string
@@ -555,12 +559,54 @@ jobs:
           }'
           echo "auto_merge: $AUTO_MERGE"
 
+  test-shard:
+    name: Vitest shard ${{ matrix.shard }}/${{ inputs.test_shards }}
+    # test_shards > 1 のときだけ vitest を --shard で分けて並列に回し、blob を
+    # test job (`Vitest + Coverage`) が merge する。matrix の 1..N は表引きで作る
+    # (式に range が無いため。上限 8)。
+    if: inputs.has_tests && inputs.test_shards > 1
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        shard: ${{ fromJSON('{"1":[1],"2":[1,2],"3":[1,2,3],"4":[1,2,3,4],"5":[1,2,3,4,5],"6":[1,2,3,4,5,6],"7":[1,2,3,4,5,6,7],"8":[1,2,3,4,5,6,7,8]}')[format('{0}', inputs.test_shards)] }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_directory }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ippoan/ci-workflows/.github/actions/frontend-test-setup@feat/1037-2-vitest-shards
+        with:
+          working-directory: ${{ inputs.working_directory }}
+          node-version: ${{ inputs.node_version }}
+          npm-scope: ${{ inputs.npm_scope }}
+          cache-dependency-path: ${{ inputs.cache_dependency_path }}
+          pre-install-script: ${{ inputs.pre_install_script }}
+          install-command: ${{ inputs.install_command }}
+          use-auth-client-dev: ${{ inputs.use_auth_client_dev }}
+          post-install-script: ${{ inputs.post_install_script }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run test shard
+        run: npx vitest run --coverage --shard=${{ matrix.shard }}/${{ inputs.test_shards }} --reporter=blob
+
+      # .vitest-reports は dot dir なので include-hidden-files が要る
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vitest-blob-${{ matrix.shard }}
+          path: ${{ inputs.working_directory }}/.vitest-reports/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
   test:
     name: Vitest + Coverage
     # pr-limit (同一 author の他 PR に conflict が無いかの metadata チェック、
     # 今回の diff とは無関係) を待つ理由が無いため、needs を外して run 開始と
-    # 同時に走らせる (secret-verify と同じ並列化)。
-    if: inputs.has_tests
+    # 同時に走らせる (secret-verify と同じ並列化)。test-shard は test_shards <= 1 では
+    # 即 skip なので待ちは生じない (> 1 では shard の blob を merge するため待つ)。
+    needs: [test-shard]
+    if: ${{ !cancelled() && inputs.has_tests }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -568,80 +614,46 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ inputs.node_version }}
-          registry-url: ${{ inputs.npm_scope != '' && 'https://npm.pkg.github.com' || '' }}
-          scope: ${{ inputs.npm_scope }}
-          cache: 'npm'
-          cache-dependency-path: ${{ inputs.cache_dependency_path }}
+      # 必須チェック `Vitest + Coverage` を skip させない (skipped の必須チェックは
+      # GitHub で通過扱い)。job は !cancelled() で常に走らせ、shard の結果はここで落とす。
+      # test_shards <= 1 では test-shard は skipped が正 → この step 自体が skip。
+      - name: Check shard results
+        if: inputs.test_shards > 1 || needs.test-shard.result != 'skipped'
+        run: |
+          r='${{ needs.test-shard.result }}'
+          if [ "${{ inputs.test_shards }}" -gt 1 ] && [ "$r" != success ]; then echo "::error::shard result: $r"; exit 1; fi
+          if [ "${{ inputs.test_shards }}" -le 1 ] && [ "$r" != skipped ]; then echo "::error::unexpected shard result: $r"; exit 1; fi
 
-      - name: Pre-install script
-        if: inputs.pre_install_script != ''
-        run: ${{ inputs.pre_install_script }}
-
-      # node_modules cache: 非対称 save-if で default branch でだけ warm し、
-      # PR run は restore のみ (catalog-extract.yml と同方針)。key は workflow を
-      # namespace して #134 の空 cache 衝突 (lockfile hash のみ key が同 repo の
-      # 別 workflow と衝突) を防ぐ。cache_dependency_path 未設定 caller は
-      # working_directory/package-lock.json に fallback (constant key 化を回避)。
-      #
-      # hash は checkout 直後・install 前にここで 1 回だけ計算し、restore/save
-      # 両方でこの step output を参照する。install_command が `npm ci` でなく
-      # `npm install` の caller (このリポジトリの標準) では、install 中に
-      # package-lock.json が書き換わることがあり、restore 時点 (pristine) と
-      # save 時点 (install 後) で hashFiles() を毎回評価すると値が食い違う。
-      # 食い違うと save が常に「別キー」で書き込まれ、次回の restore が
-      # 恒久的に外れ続ける (実機で 3 run 連続 miss を確認、原因究明済み)。
-      - name: Compute node_modules cache key
-        id: nm-cache-key
-        run: echo "hash=${{ hashFiles(inputs.cache_dependency_path != '' && inputs.cache_dependency_path || format('{0}/package-lock.json', inputs.working_directory)) }}" >> "$GITHUB_OUTPUT"
-
-      - name: Restore node_modules (warm from default branch)
-        id: nm-restore
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ inputs.working_directory }}/node_modules
-          key: nm-frontend-ci-${{ runner.os }}-n${{ inputs.node_version }}-${{ steps.nm-cache-key.outputs.hash }}
-
-      - name: Install dependencies
-        run: ${{ inputs.install_command }}
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # save は overlay (Use auth-client dev) の前 = pristine な node_modules を
-      # cache する。restore 後も install/overlay は毎回走るので、dev dist-tag の
-      # 更新も取りこぼさない。
-      # save は default branch push (= main warm、全 PR が restore fallback で継承) に
-      # 加えて pull_request でも実施する。node_modules は exact-lockfile key の完全な
-      # cache で、PR save は branch scope に隔離され main の cache を上書きしない
-      # (rust target/ の「中途半端な PR 成果物が main を汚す」問題が無いので
-      # catalog-extract.yml の main-only より緩めてよい)。これで PR も 2 回目以降
-      # 自前 scope から warm restore できる。
-      # restore は restore-keys 無しの key のみ = hit は必ず exact。そのとき save は
-      # 「Unable to reserve cache」で失敗するか PR scope に同一 cache の複製を作るだけなので飛ばす。
-      - name: Save node_modules (main warm + PR self-warm)
-        if: (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) && steps.nm-restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ inputs.working_directory }}/node_modules
-          key: nm-frontend-ci-${{ runner.os }}-n${{ inputs.node_version }}-${{ steps.nm-cache-key.outputs.hash }}
-
-      - name: Use auth-client dev
-        if: inputs.use_auth_client_dev
-        uses: ippoan/auth-worker/.github/actions/use-auth-client-dev@main
+      - uses: ippoan/ci-workflows/.github/actions/frontend-test-setup@feat/1037-2-vitest-shards
         with:
           working-directory: ${{ inputs.working_directory }}
+          node-version: ${{ inputs.node_version }}
+          npm-scope: ${{ inputs.npm_scope }}
+          cache-dependency-path: ${{ inputs.cache_dependency_path }}
+          pre-install-script: ${{ inputs.pre_install_script }}
+          install-command: ${{ inputs.install_command }}
+          use-auth-client-dev: ${{ inputs.use_auth_client_dev }}
+          post-install-script: ${{ inputs.post_install_script }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Post-install script
-        if: inputs.post_install_script != ''
-        run: ${{ inputs.post_install_script }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-
       - name: Run tests with coverage
+        if: inputs.test_shards <= 1
         run: ${{ inputs.test_command }}
+
+      # test_shards > 1: test-shard の blob (shard 側で --coverage 付き) を集めて
+      # 1 本の結果と coverage/ に merge する。出力は test_command 既定と同じ
+      # (coverage/test-results.json + vitest.config の coverage reporter)。
+      - name: Download shard blobs
+        if: inputs.test_shards > 1
+        uses: actions/download-artifact@v4
+        with:
+          pattern: vitest-blob-*
+          merge-multiple: true
+          path: ${{ inputs.working_directory }}/.vitest-reports
+
+      - name: Merge shard reports with coverage
+        if: inputs.test_shards > 1
+        run: npx vitest run --merge-reports --coverage --reporter=default --reporter=json --outputFile.json=coverage/test-results.json
 
       - name: Coverage 100% regression check
         if: always() && hashFiles(format('{0}/scripts/check_coverage_100.mjs', inputs.working_directory)) != ''
