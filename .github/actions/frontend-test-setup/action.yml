@@ -1,0 +1,132 @@
+name: Frontend test setup
+description: >-
+  frontend-ci.yml の test / test-shard job が共有する setup (setup-node〜Post-install)。
+  checkout は caller の repo を取るので job 側に残し、その直後に 1 回呼ぶ。
+
+# frontend-ci.yml の test job にあった step を順序・条件そのままで移したもの
+# (Refs ippoan/alc-app#1037)。composite は以下が job と違うので注意:
+# - `defaults.run.working-directory` が効かない → run step ごとに working-directory を書く
+# - `secrets.*` が読めない → token は github-token input で渡す
+# - input は全部文字列 → boolean は `== 'true'` で比べる (素の `if: inputs.x` は 'false' でも真)
+#
+# Caller 例 (job の step として、checkout の直後):
+#   - uses: ippoan/ci-workflows/.github/actions/frontend-test-setup@main
+#     with:
+#       working-directory: ${{ inputs.working_directory }}
+#       node-version: ${{ inputs.node_version }}
+#       ...
+#       github-token: ${{ secrets.GITHUB_TOKEN }}
+
+inputs:
+  working-directory:
+    description: npm を打つディレクトリ (frontend-ci の working_directory)
+    required: true
+  node-version:
+    description: Node.js version
+    required: true
+  npm-scope:
+    description: GitHub Packages の scope (空なら registry を設定しない)
+    default: ''
+  cache-dependency-path:
+    description: lockfile のパス (空なら working-directory/package-lock.json)
+    default: ''
+  pre-install-script:
+    description: install 前に打つ script
+    default: ''
+  install-command:
+    description: 依存の install コマンド
+    required: true
+  use-auth-client-dev:
+    description: "'true' なら auth-client dev を overlay する"
+    default: 'false'
+  post-install-script:
+    description: install 後に打つ script
+    default: ''
+  github-token:
+    description: NODE_AUTH_TOKEN / GH_TOKEN / auth-client dev に渡す token (secrets.GITHUB_TOKEN)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+        registry-url: ${{ inputs.npm-scope != '' && 'https://npm.pkg.github.com' || '' }}
+        scope: ${{ inputs.npm-scope }}
+        cache: 'npm'
+        cache-dependency-path: ${{ inputs.cache-dependency-path }}
+
+    - name: Pre-install script
+      if: inputs.pre-install-script != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: ${{ inputs.pre-install-script }}
+
+    # node_modules cache: 非対称 save-if で default branch でだけ warm し、
+    # PR run は restore のみ (catalog-extract.yml と同方針)。key は workflow を
+    # namespace して #134 の空 cache 衝突 (lockfile hash のみ key が同 repo の
+    # 別 workflow と衝突) を防ぐ。cache_dependency_path 未設定 caller は
+    # working_directory/package-lock.json に fallback (constant key 化を回避)。
+    #
+    # hash は checkout 直後・install 前にここで 1 回だけ計算し、restore/save
+    # 両方でこの step output を参照する。install_command が `npm ci` でなく
+    # `npm install` の caller (このリポジトリの標準) では、install 中に
+    # package-lock.json が書き換わることがあり、restore 時点 (pristine) と
+    # save 時点 (install 後) で hashFiles() を毎回評価すると値が食い違う。
+    # 食い違うと save が常に「別キー」で書き込まれ、次回の restore が
+    # 恒久的に外れ続ける (実機で 3 run 連続 miss を確認、原因究明済み)。
+    - name: Compute node_modules cache key
+      id: nm-cache-key
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: echo "hash=${{ hashFiles(inputs.cache-dependency-path != '' && inputs.cache-dependency-path || format('{0}/package-lock.json', inputs.working-directory)) }}" >> "$GITHUB_OUTPUT"
+
+    - name: Restore node_modules (warm from default branch)
+      id: nm-restore
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ inputs.working-directory }}/node_modules
+        key: nm-frontend-ci-${{ runner.os }}-n${{ inputs.node-version }}-${{ steps.nm-cache-key.outputs.hash }}
+
+    - name: Install dependencies
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: ${{ inputs.install-command }}
+      env:
+        NODE_AUTH_TOKEN: ${{ inputs.github-token }}
+
+    # save は overlay (Use auth-client dev) の前 = pristine な node_modules を
+    # cache する。restore 後も install/overlay は毎回走るので、dev dist-tag の
+    # 更新も取りこぼさない。
+    # save は default branch push (= main warm、全 PR が restore fallback で継承) に
+    # 加えて pull_request でも実施する。node_modules は exact-lockfile key の完全な
+    # cache で、PR save は branch scope に隔離され main の cache を上書きしない
+    # (rust target/ の「中途半端な PR 成果物が main を汚す」問題が無いので
+    # catalog-extract.yml の main-only より緩めてよい)。これで PR も 2 回目以降
+    # 自前 scope から warm restore できる。
+    # restore は restore-keys 無しの key のみ = hit は必ず exact。そのとき save は
+    # 「Unable to reserve cache」で失敗するか PR scope に同一 cache の複製を作るだけなので飛ばす。
+    # (test_shards > 1 では test と test-shard が同じ key を同時に save しうるが、
+    # 後着は「Unable to reserve cache」の warning で終わるだけ)
+    - name: Save node_modules (main warm + PR self-warm)
+      if: (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) && steps.nm-restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ inputs.working-directory }}/node_modules
+        key: nm-frontend-ci-${{ runner.os }}-n${{ inputs.node-version }}-${{ steps.nm-cache-key.outputs.hash }}
+
+    - name: Use auth-client dev
+      if: inputs.use-auth-client-dev == 'true'
+      uses: ippoan/auth-worker/.github/actions/use-auth-client-dev@main
+      with:
+        working-directory: ${{ inputs.working-directory }}
+        github-token: ${{ inputs.github-token }}
+
+    - name: Post-install script
+      if: inputs.post-install-script != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: ${{ inputs.post-install-script }}
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
