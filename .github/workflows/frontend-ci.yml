@@ -575,7 +575,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: ippoan/ci-workflows/.github/actions/frontend-test-setup@feat/1037-2-vitest-shards
+      - uses: ippoan/ci-workflows/.github/actions/frontend-test-setup@main
         with:
           working-directory: ${{ inputs.working_directory }}
           node-version: ${{ inputs.node_version }}
@@ -624,7 +624,7 @@ jobs:
           if [ "${{ inputs.test_shards }}" -gt 1 ] && [ "$r" != success ]; then echo "::error::shard result: $r"; exit 1; fi
           if [ "${{ inputs.test_shards }}" -le 1 ] && [ "$r" != skipped ]; then echo "::error::unexpected shard result: $r"; exit 1; fi
 
-      - uses: ippoan/ci-workflows/.github/actions/frontend-test-setup@feat/1037-2-vitest-shards
+      - uses: ippoan/ci-workflows/.github/actions/frontend-test-setup@main
         with:
           working-directory: ${{ inputs.working_directory }}
           node-version: ${{ inputs.node_version }}
