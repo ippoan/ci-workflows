@@ -619,10 +619,12 @@ jobs:
       # test_shards <= 1 では test-shard は skipped が正 → この step 自体が skip。
       - name: Check shard results
         if: inputs.test_shards > 1 || needs.test-shard.result != 'skipped'
+        env:
+          SHARDS: ${{ inputs.test_shards }}
+          R: ${{ needs.test-shard.result }}
         run: |
-          r='${{ needs.test-shard.result }}'
-          if [ "${{ inputs.test_shards }}" -gt 1 ] && [ "$r" != success ]; then echo "::error::shard result: $r"; exit 1; fi
-          if [ "${{ inputs.test_shards }}" -le 1 ] && [ "$r" != skipped ]; then echo "::error::unexpected shard result: $r"; exit 1; fi
+          if [ "$SHARDS" -gt 1 ] && [ "$R" != success ]; then echo "::error::shard result: $R"; exit 1; fi
+          if [ "$SHARDS" -le 1 ] && [ "$R" != skipped ]; then echo "::error::unexpected shard result: $R"; exit 1; fi
 
       - uses: ippoan/ci-workflows/.github/actions/frontend-test-setup@main
         with:
