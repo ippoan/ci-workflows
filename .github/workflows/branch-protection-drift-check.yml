@@ -12,6 +12,14 @@ name: Branch Protection Drift Check
 # turns that into a loud CI failure on PR + push to main, with a Job Summary
 # table pinpointing which spec entries no longer have a matching real check.
 #
+# Which check-runs count: those on the HEAD commit of `head_ref`, plus those
+# on the head SHA of the PR whose merge commit is that HEAD (if any). A name
+# counts as success if it succeeded on either. This matters when auto-merge
+# runs with GITHUB_TOKEN: the resulting push to main triggers no workflows,
+# so the merge commit itself carries no CI check-runs — the checks that
+# gated the merge only exist on the PR head. Without a matching merged PR
+# (direct push) or on API failure, only the HEAD commit is used.
+#
 # Spec file format (YAML, default location .github/branch-protection.yml):
 #
 #   branch: main
@@ -53,6 +61,8 @@ on:
         description: |
           Git ref whose check-runs are used as the source of truth
           for "what CI actually produces today". Default: main.
+          Check-runs on the head SHA of the PR merged as this ref's HEAD
+          commit are also counted (see header comment).
         type: string
         required: false
         default: 'main'
@@ -158,38 +168,96 @@ jobs:
 
           branch_in_spec = spec.get("branch")
 
-          # Fetch check-runs for the head commit on the target ref.
-          # `--paginate` walks all pages; check-runs may exceed the default 30.
-          result = subprocess.run(
-              [
-                  "gh",
-                  "api",
-                  "--paginate",
-                  f"repos/{repo}/commits/{head_ref}/check-runs",
-                  "--jq",
-                  '.check_runs[] | {name: .name, status: .status, conclusion: .conclusion}',
-              ],
-              check=True,
-              capture_output=True,
-              text=True,
-          )
-          actual_runs = []
-          for line in result.stdout.splitlines():
-              line = line.strip()
-              if not line:
-                  continue
-              actual_runs.append(json.loads(line))
+          def fetch_check_runs(ref):
+              # `--paginate` walks all pages; check-runs may exceed the default 30.
+              result = subprocess.run(
+                  [
+                      "gh",
+                      "api",
+                      "--paginate",
+                      f"repos/{repo}/commits/{ref}/check-runs",
+                      "--jq",
+                      '.check_runs[] | {name: .name, status: .status, conclusion: .conclusion}',
+                  ],
+                  check=True,
+                  capture_output=True,
+                  text=True,
+              )
+              runs = []
+              for line in result.stdout.splitlines():
+                  line = line.strip()
+                  if line:
+                      runs.append(json.loads(line))
+              return runs
 
-          # Build the set of names that actually completed successfully on the
-          # ref. "Required" branch protection only honors checks that reported
+          def gh_json(path):
+              result = subprocess.run(
+                  ["gh", "api", path],
+                  check=True,
+                  capture_output=True,
+                  text=True,
+              )
+              return json.loads(result.stdout)
+
+          # Source 1: check-runs on the head commit of the target ref.
+          head_runs = fetch_check_runs(head_ref)
+
+          # Source 2: check-runs on the head SHA of the PR that was merged
+          # into the target ref's HEAD. Auto-merge driven by GITHUB_TOKEN
+          # creates a push that does not trigger further workflows, so the
+          # merge commit on main never gets its own CI check-runs — the
+          # checks that gated the merge live on the PR head instead.
+          # Only a PR whose merge_commit_sha *is* the HEAD commit counts
+          # (open PRs or unrelated PRs that merely contain the commit are
+          # ignored). Any lookup failure falls back to HEAD-only.
+          head_sha = None
+          pr_number = None
+          pr_head_sha = None
+          pr_runs = []
+          pr_note = None
+          try:
+              head_sha = gh_json(f"repos/{repo}/commits/{head_ref}")["sha"]
+              pulls = gh_json(f"repos/{repo}/commits/{head_sha}/pulls")
+              for pr in pulls:
+                  if pr.get("merged_at") and pr.get("merge_commit_sha") == head_sha:
+                      pr_number = pr["number"]
+                      pr_head_sha = pr["head"]["sha"]
+                      break
+              if pr_head_sha and pr_head_sha != head_sha:
+                  pr_runs = fetch_check_runs(pr_head_sha)
+              elif not pr_head_sha:
+                  pr_note = "no merged PR whose merge commit is HEAD (direct push?) — HEAD only"
+          except (subprocess.CalledProcessError, KeyError, TypeError, ValueError) as exc:
+              pr_head_sha = None
+              pr_runs = []
+              detail = getattr(exc, "stderr", None) or str(exc)
+              pr_note = f"merged-PR lookup failed — HEAD only ({detail.strip()[:200]})"
+              print(f"::warning::{pr_note}", file=sys.stderr)
+
+          # Build the set of names that actually completed successfully.
+          # "Required" branch protection only honors checks that reported
           # success, so in-progress / failed runs would not satisfy the rule
           # either — align the comparison with how GitHub enforces it.
-          actual_success = {
-              r["name"]
-              for r in actual_runs
-              if r.get("status") == "completed" and r.get("conclusion") == "success"
-          }
-          actual_any = {r["name"] for r in actual_runs}
+          # A name counts as success if it succeeded on either source.
+          def succeeded(runs):
+              return {
+                  r["name"]
+                  for r in runs
+                  if r.get("status") == "completed" and r.get("conclusion") == "success"
+              }
+
+          head_success = succeeded(head_runs)
+          pr_success = succeeded(pr_runs)
+          actual_success = head_success | pr_success
+          actual_any = {r["name"] for r in head_runs} | {r["name"] for r in pr_runs}
+
+          def success_source(name):
+              where = []
+              if name in head_success:
+                  where.append("HEAD")
+              if name in pr_success:
+                  where.append(f"PR #{pr_number}")
+              return " + ".join(where)
 
           missing = required - actual_success
           # "missing-but-ran" — the spec asks for a check that ran but didn't
@@ -204,6 +272,11 @@ jobs:
           emit("")
           emit(f"Repo: `{repo}`  ")
           emit(f"Target ref: `{head_ref}`  ")
+          emit(f"HEAD commit: `{head_sha or head_ref}` ({len(head_runs)} check-runs)  ")
+          if pr_head_sha:
+              emit(f"Merged PR: #{pr_number} head `{pr_head_sha}` ({len(pr_runs)} check-runs)  ")
+          if pr_note:
+              emit(f"Merged PR: _{pr_note}_  ")
           emit(f"Spec file: `{spec_path}`  ")
           if branch_in_spec:
               emit(f"Spec branch: `{branch_in_spec}`")
@@ -216,7 +289,7 @@ jobs:
               emit("| ------ | ---------- |")
               for name in sorted(required):
                   if name in actual_success:
-                      emit(f"| ✅ success | `{name}` |")
+                      emit(f"| ✅ success ({success_source(name)}) | `{name}` |")
                   elif name in actual_any:
                       emit(f"| ⚠️ ran but did not succeed | `{name}` |")
                   else:
