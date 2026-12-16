@@ -194,8 +194,16 @@ required_checks:
 | Input | Default | Description |
 |-------|---------|-------------|
 | `spec_path` | `.github/branch-protection.yml` | Spec file path in caller repo |
-| `head_ref` | `main` | Git ref whose check-runs are the source of truth |
+| `head_ref` | `main` | Git ref whose check-runs are the source of truth (plus its merged PR's head — see below) |
 | `fail_on_extra` | `false` | Fail when CI produces checks not in spec (default: warn) |
+
+Check-runs are read from the HEAD commit of `head_ref` **and** from the head
+SHA of the PR whose merge commit is that HEAD (`commits/{sha}/pulls`,
+`merge_commit_sha == HEAD`). A check counts as success if it succeeded on
+either. This covers auto-merge driven by `GITHUB_TOKEN`: the push it makes to
+main triggers no workflows, so the merge commit has no CI check-runs of its
+own. If HEAD was a direct push (no such PR) or the lookup fails, only HEAD is
+used, as before. The Job Summary shows which SHAs were read.
 
 Failure modes the drift check distinguishes:
 
