@@ -72,6 +72,11 @@ on:
         required: false
         type: string
         default: '.'
+      coverage_allowlist:
+        description: 'coverage 100% gate で 0 回扱いを許す行の一覧 (working_directory からの相対 path)。1 行 1 件 `<rel-path>:<line>  # 理由`。ファイルが無ければ無視 (= 従来どおり全行 0 件を要求)。'
+        required: false
+        type: string
+        default: 'scripts/coverage_allowlist.txt'
       submodules:
         description: 'actions/checkout@v4 の `submodules` 値 (`""` = 取らない / `"true"` = top-level のみ / `"recursive"` = 再帰)。submodule に Cargo.toml が居る workspace (例: ohishi-exp/browser-render-rust) で `recursive` を渡す。default は空文字 (= 既存挙動を維持)。'
         required: false
@@ -199,6 +204,8 @@ jobs:
   # Coverage 100% gate (opt-in, auto-detect)。working_directory に coverage_100.toml が
   # あれば cargo llvm-cov --text を回し、登録ファイルの missed line == 0 を CI で強制する。
   # toml が無ければ全 step skip して green (= 既存 caller への backward compat)。
+  # inputs.coverage_allowlist (既定 scripts/coverage_allowlist.txt) があれば、そこに
+  # `<rel-path>:<line>` で載った行は 0 回でも fail にしない (理由はファイル側に書く)。
   # go-ci.yml の coverage_100.toml gate と同思想 (Rust は file 単位の --text line miss)。
   coverage:
     name: coverage 100
@@ -237,6 +244,8 @@ jobs:
           workspaces: ${{ inputs.working_directory }}
       - name: cargo llvm-cov + 100% gate
         if: steps.detect.outputs.present == 'true'
+        env:
+          COVERAGE_ALLOWLIST: ${{ inputs.coverage_allowlist }}
         run: |
           set -euo pipefail
           if ! cargo llvm-cov --text --no-fail-fast > cov.txt 2> cov.err; then
@@ -248,21 +257,33 @@ jobs:
           if [ "${#PATHS[@]}" -eq 0 ]; then
             echo "coverage_100.toml に path 登録なし → skip"; exit 0
           fi
-          # --text 出力からファイルごとの missed line 数 (exec count 0 の行) を集計。
+          # allowlist (任意): `<rel-path>:<line>  # 理由` の行を「0 回でも可」として除外する。
+          # llvm-cov の行割り当て (閉じ括弧・エラー時だけ動くクロージャ本体) や、
+          # テストで起こせない失敗経路を、理由付きで明示的に許すための口。
+          : > allow.txt
+          if [ -n "${COVERAGE_ALLOWLIST}" ] && [ -f "${COVERAGE_ALLOWLIST}" ]; then
+            sed -E 's/#.*//; s/[[:space:]]+//g; /^$/d' "${COVERAGE_ALLOWLIST}" > allow.txt
+            echo "allowlist: ${COVERAGE_ALLOWLIST} ($(wc -l < allow.txt) entries)"
+          fi
+          # --text 出力から、ファイル一覧 (seen.txt) と exec count 0 の行 (zero.txt: "<file> <line>") を抜く。
           awk '
-            /^\/.*\.rs:$/ { cur=$0; sub(/:$/,"",cur); seen[cur]=1; if (!(cur in miss)) miss[cur]=0; next }
-            cur!="" && /^[[:space:]]*[0-9]+\|[[:space:]]*0\|/ { miss[cur]++ }
-            END { for (f in seen) printf "%s %d\n", f, miss[f] }
-          ' cov.txt > miss.txt
+            /^\/.*\.rs:$/ { cur=$0; sub(/:$/,"",cur); print cur > "seen.txt"; next }
+            cur!="" && /^[[:space:]]*[0-9]+\|[[:space:]]*0\|/ { n=$0; sub(/\|.*/,"",n); gsub(/[[:space:]]/,"",n); print cur, n > "zero.txt" }
+          ' cov.txt
+          touch seen.txt zero.txt
           fail=0
           for p in "${PATHS[@]}"; do
-            line=$(awk -v p="$p" 'length($1) >= length(p) && substr($1, length($1)-length(p)+1) == p {print; exit}' miss.txt)
-            if [ -z "$line" ]; then
+            f=$(awk -v p="$p" 'length($0) >= length(p) && substr($0, length($0)-length(p)+1) == p {print; exit}' seen.txt)
+            if [ -z "$f" ]; then
               echo "::error::coverage_100: registered file not found in coverage output: $p"; fail=1; continue
             fi
-            m=$(echo "$line" | awk '{print $2}')
-            if [ "$m" -gt 0 ]; then
-              echo "::error::coverage_100: $p has $m uncovered line(s) (must be 0)"; fail=1
+            lines=$(awk -v f="$f" -v p="$p" '
+              FILENAME==ARGV[1] { allow[$0]=1; next }
+              $1==f && !((p ":" $2) in allow) { printf "%s%s", (c++ ? ", " : ""), $2 }
+            ' allow.txt zero.txt)
+            if [ -n "$lines" ]; then
+              m=$(echo "$lines" | tr ',' '\n' | wc -l)
+              echo "::error file=$p::coverage_100: $p has $m uncovered line(s) (must be 0): $lines"; fail=1
             else
               echo "OK 100%: $p"
             fi
