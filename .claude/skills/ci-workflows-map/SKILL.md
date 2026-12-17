@@ -25,7 +25,7 @@ ippoan + ohishi-exp org 共通の **GitHub Actions reusable workflow 集**。各
 | `frontend-ci.yml` | Nuxt / Cloudflare Worker | typecheck/test/integration/deploy + 内蔵 disable→auto-merge dual-step。`project_type` で nuxt/worker 切替 |
 | `go-ci.yml` | Go (Cloud Run) | `vet`/`test`/`build` + opt-in `secret-verify`。`coverage_100.toml` 検出で 100% gate。auto-merge は embed せず caller 側で組む |
 | `lib-ci.yml` | `@ippoan/*` Node lib | `typecheck`/`lint`(auto)/`test`。lockfile 有無で `npm ci`/`install` fallback |
-| `rust-ci.yml` | Rust | Rust CI |
+| `rust-ci.yml` | Rust | Rust CI。`coverage_100.toml` 検出で 100% gate (line 単位)。`coverage_allowlist` (既定 `scripts/coverage_allowlist.txt`) に `<rel-path>:<line>` で載った行は 0 回でも可 |
 | `android-ci.yml` | Android (Gradle) | Android CI |
 | `shell-ci.yml` | shell script | Shell CI (shellcheck 等) |
 
