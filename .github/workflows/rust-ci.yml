@@ -249,7 +249,10 @@ jobs:
         run: |
           set -euo pipefail
           if ! cargo llvm-cov --text --no-fail-fast > cov.txt 2> cov.err; then
-            echo "::error::cargo llvm-cov failed"; tail -80 cov.err cov.txt; exit 1
+            # `tail -80` (旧来の数字だけの書き方) は 2 ファイル以上を渡すと
+            # 新しい runner の coreutils が `unexpected argument '-8'` で拒否し、
+            # テストの失敗内容が出ないまま job が落ちていた。`-n` で書く。
+            echo "::error::cargo llvm-cov failed"; tail -n 80 cov.err cov.txt; exit 1
           fi
           # 登録 path (working_directory からの相対) を取り出す。
           mapfile -t PATHS < <(grep -E '^[[:space:]]*path[[:space:]]*=' coverage_100.toml \
