@@ -61,3 +61,10 @@ jobs:
           set -euo pipefail
           # -color: colored output in Actions logs
           "$ACTIONLINT" -color
+
+  scripts-test:
+    name: scripts test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/check_workers_dev_test.py

@@ -59,8 +59,9 @@ on:
         default: true
       gitleaks_config_ref:
         description: |
-          `config/gitleaks.toml` を取る ippoan/ci-workflows の ref (default:
-          main)。設定を変える PR を merge 前に検証するときだけ指定する。
+          `config/gitleaks.toml` と `scripts/check_workers_dev.py` を取る
+          ippoan/ci-workflows の ref (default: main)。これらを変える PR を
+          merge 前に検証するときだけ指定する。
         type: string
         required: false
         default: 'main'
@@ -180,15 +181,51 @@ jobs:
           echo "::error title=gitleaks::$(jq length "$report") 件検出 — merge を queue しません。本物なら、まずその認証情報を失効・変更してください (push 済み = public repo では公開済み。commit を消しても漏れた事実は消えません)。誤検知なら該当行に 'gitleaks:allow' を付けるか、fingerprint を repo 直下の .gitleaksignore に 1 行ずつ足してください"
           exit 1
 
+  # ---- workers.dev の公開 gate ----
+  # *.workers.dev は zone の外で WAF が効かない。PR で触った wrangler 設定に
+  # `workers_dev = false` の明示が無ければ merge を queue しない (触っていない
+  # 既存ファイルは warning)。例外と理由は scripts/check_workers_dev.py。
+  workers-dev:
+    name: workers.dev Exposure
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout PR head (blobs on demand)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: .github
+
+      - name: Checkout shared checker
+        uses: actions/checkout@v4
+        with:
+          repository: ippoan/ci-workflows
+          ref: ${{ inputs.gitleaks_config_ref }}
+          path: _ci-workflows
+          sparse-checkout: |
+            scripts/check_workers_dev.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Require workers_dev = false in changed wrangler configs
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 _ci-workflows/scripts/check_workers_dev.py "$BASE_SHA"
+
   auto-merge:
     name: Auto Merge
-    needs: gitleaks
+    needs: [gitleaks, workers-dev]
     # `!cancelled()` が要る: needs の job が skip (inputs.gitleaks == false) だと
-    # 既定では後続も skip に伝播する。gitleaks が failure のときは走らせない。
+    # 既定では後続も skip に伝播する。gate が failure のときは走らせない。
     if: >-
       !cancelled() &&
       github.event_name == 'pull_request' && github.event.pull_request.draft == false &&
-      (needs.gitleaks.result == 'success' || needs.gitleaks.result == 'skipped')
+      (needs.gitleaks.result == 'success' || needs.gitleaks.result == 'skipped') &&
+      needs.workers-dev.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
