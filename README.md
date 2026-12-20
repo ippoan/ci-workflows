@@ -371,6 +371,17 @@ jobs:
 
 `secrets: inherit` は不要 (`GITHUB_TOKEN` は workflow_call で permissions block 経由)。
 
+## `scripts/check_workers_dev.py`
+
+`auto-merge.yml` の `workers.dev Exposure` が呼ぶ検査。PR で触った wrangler 設定の
+全 worker・全 env に `workers_dev = false` の明示が無ければ merge を止める (触って
+いない既存ファイルは warning)。例外は script の `ALLOWED` に理由つきで足す。
+`preview_urls` は見ない。手元で全ファイルを見るには:
+
+```bash
+python3 scripts/check_workers_dev.py --all <repo の checkout>
+```
+
 ## `scripts/pre-push-gitleaks.sh`
 
 git の pre-push hook。push される commit 範囲を `config/gitleaks.toml` で
