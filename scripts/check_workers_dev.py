@@ -30,10 +30,6 @@ ALLOWED = {
     "ui-preview": "preview の配信元",
     "alc-dtako-staging": "結合テスト用。Cloudflare Access で保護",
     "alc-vein-staging": "結合テスト用。Cloudflare Access で保護",
-    "lab-emscripten-staging": "結合テスト用。Cloudflare Access で保護",
-    "lab-unknown-staging": "結合テスト用。Cloudflare Access で保護",
-    "lab-probe-emscripten-staging": "結合テスト用。Cloudflare Access で保護",
-    "lab-probe-unknown-staging": "結合テスト用。Cloudflare Access で保護",
 }
 
 CONFIG = re.compile(r"(^|/)wrangler[^/]*\.(toml|jsonc?)$")
