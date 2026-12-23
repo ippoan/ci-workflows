@@ -588,7 +588,9 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run test shard
-        run: npx vitest run --coverage --shard=${{ matrix.shard }}/${{ inputs.test_shards }} --reporter=blob
+        # blob だけだと、落ちた試験の名前がログに出ない (blob は失敗すると upload もされない)。
+        # github-actions は落ちた試験だけを注釈に出す
+        run: npx vitest run --coverage --shard=${{ matrix.shard }}/${{ inputs.test_shards }} --reporter=blob --reporter=github-actions
 
       # .vitest-reports は dot dir なので include-hidden-files が要る
       - uses: actions/upload-artifact@v4
