@@ -1024,3 +1024,39 @@ jobs:
           gcp_api_key: ${{ secrets.RELEASE_WAVE_GCP_API_KEY }}
           ci_dashboard_base_url: ${{ inputs.callback_base_url }}
           webhook_secret: ${{ secrets.RELEASE_WAVE_WEBHOOK_SECRET }}
+
+  # =========================================================================
+  # flip 成功の Discord 通知 (Refs ippoan/ci-dashboard#531)
+  #
+  # platform を問わず、flip job が成功したときだけ 1 回 ci-dashboard に知らせる
+  # (Discord への送信は ci-dashboard 側)。flip は済んでいるので、通知の失敗で
+  # run を赤くしない。
+  # =========================================================================
+  notify-flipped:
+    name: Notify flipped
+    needs: [dispatch, flip-cloudflare-workers, flip-github-release, flip-cloudrun]
+    if: |
+      always() &&
+      (needs.flip-cloudflare-workers.result == 'success' ||
+       needs.flip-github-release.result == 'success' ||
+       needs.flip-cloudrun.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send flip-notice (best-effort)
+        env:
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.dispatch.outputs.target_tag }}
+          WORKER: ${{ needs.dispatch.outputs.cf_worker_name_override }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CALLBACK: ${{ inputs.callback_base_url }}
+          WEBHOOK_SECRET: ${{ secrets.RELEASE_WAVE_WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          payload=$(jq -nc \
+            --arg repo "$REPO" --arg tag "$TAG" --arg worker "$WORKER" --arg run_url "$RUN_URL" \
+            '{repo: $repo, tag: $tag, run_url: $run_url}
+             + (if $worker != "" then {worker_name: $worker} else {} end)')
+          curl -fsS -X POST "$CALLBACK/webhooks/release-wave/flip-notice" \
+            -H "X-Release-Wave-Webhook-Secret: $WEBHOOK_SECRET" \
+            -H "Content-Type: application/json" \
+            -d "$payload" || echo "::warning::flip-notice failed (flip は成功済み)"
