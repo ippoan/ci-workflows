@@ -149,7 +149,7 @@ runs:
           '{repo: $repo, versions: $versions}
            + (if $worker != "" then {worker_name: $worker} else {} end)')
         echo "reporting traffic split: repo=$REPO worker=${REPORT_WORKER_NAME:-"(none)"} ($n versions)"
-        if curl -fsS -X POST "$CI_DASHBOARD_BASE/webhooks/release-wave/traffic-report" \
+        if curl -A "ippoan-ci/1.0 (${GITHUB_REPOSITORY})" -fsS -X POST "$CI_DASHBOARD_BASE/webhooks/release-wave/traffic-report" \
           -H "X-Release-Wave-Webhook-Secret: $RELEASE_WAVE_WEBHOOK_SECRET" \
           -H "Content-Type: application/json" \
           -d "$payload"; then

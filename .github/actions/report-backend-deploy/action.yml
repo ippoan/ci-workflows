@@ -92,7 +92,7 @@ runs:
         fi
 
         echo "Reporting backend deploy ($ENVIRONMENT): $REPO @ $CURRENT_IMAGE${CURRENT_TAG:+ ($CURRENT_TAG)} (by $DEPLOYED_BY${WAVE_ID:+, wave $WAVE_ID})"
-        curl -fsS -X POST "$CI_DASHBOARD_BASE/webhooks/release-wave/backend-deploy-report" \
+        curl -A "ippoan-ci/1.0 (${GITHUB_REPOSITORY})" -fsS -X POST "$CI_DASHBOARD_BASE/webhooks/release-wave/backend-deploy-report" \
           -H "X-Release-Wave-Webhook-Secret: $WEBHOOK_SECRET" \
           -H "Content-Type: application/json" \
           -d "$payload"

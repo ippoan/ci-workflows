@@ -114,7 +114,7 @@ runs:
         payload=$(jq -nc --arg repo "$REPO" --argjson services "$services_out" \
           '{repo:$repo, services:$services}')
         echo "reporting backend traffic: repo=$REPO ($n services)"
-        if curl -fsS -X POST "$CI_DASHBOARD_BASE/webhooks/release-wave/backend-traffic-report" \
+        if curl -A "ippoan-ci/1.0 (${GITHUB_REPOSITORY})" -fsS -X POST "$CI_DASHBOARD_BASE/webhooks/release-wave/backend-traffic-report" \
           -H "X-Release-Wave-Webhook-Secret: $RELEASE_WAVE_WEBHOOK_SECRET" \
           -H "Content-Type: application/json" -d "$payload"; then
           echo ""

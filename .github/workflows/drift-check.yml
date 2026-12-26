@@ -157,7 +157,7 @@ jobs:
 
           # `-w '\n%{http_code}'` appends the status code on its own final
           # line so we can split body / status without a header dump.
-          RES=$(curl -sS -w '\n%{http_code}' --max-time "$CURL_MAX_TIME" "$FULL_URL" || true)
+          RES=$(curl -A "ippoan-ci/1.0 (${GITHUB_REPOSITORY})" -sS -w '\n%{http_code}' --max-time "$CURL_MAX_TIME" "$FULL_URL" || true)
           STATUS=$(printf '%s' "$RES" | tail -n1)
           BODY=$(printf '%s' "$RES" | sed '$d')
 
