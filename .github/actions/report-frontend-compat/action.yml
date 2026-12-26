@@ -84,7 +84,7 @@ runs:
         # GitHub Actions から 302 で遮断される (Refs ippoan/ci-dashboard#157/#165)。
         if [[ -z "$image" ]]; then
           url="$CI_DASHBOARD_BASE/webhooks/release-wave/backend-current-image?repo=$BACKEND_REPO"
-          resp=$(curl -sS -w '\n%{http_code}' \
+          resp=$(curl -A "ippoan-ci/1.0 (${GITHUB_REPOSITORY})" -sS -w '\n%{http_code}' \
             -H "X-Release-Wave-Webhook-Secret: $WEBHOOK_SECRET" "$url" || echo $'\n000')
           code=$(printf '%s' "$resp" | tail -1)
           body=$(printf '%s' "$resp" | sed '$d')
@@ -110,7 +110,7 @@ runs:
                      ci_run_url: $ci_run_url}}')
 
         echo "Reporting: $REPO tested against $BACKEND_REPO @ $image"
-        curl -fsS -X POST "$CI_DASHBOARD_BASE/webhooks/release-wave/frontend-test-report" \
+        curl -A "ippoan-ci/1.0 (${GITHUB_REPOSITORY})" -fsS -X POST "$CI_DASHBOARD_BASE/webhooks/release-wave/frontend-test-report" \
           -H "X-Release-Wave-Webhook-Secret: $WEBHOOK_SECRET" \
           -H "Content-Type: application/json" \
           -d "$payload"
@@ -147,7 +147,7 @@ runs:
         tested='[]'
         while IFS= read -r backend_repo; do
           url="$CI_DASHBOARD_BASE/webhooks/release-wave/backend-current-image?repo=$backend_repo&environment=staging"
-          resp=$(curl -sS -w '\n%{http_code}' \
+          resp=$(curl -A "ippoan-ci/1.0 (${GITHUB_REPOSITORY})" -sS -w '\n%{http_code}' \
             -H "X-Release-Wave-Webhook-Secret: $WEBHOOK_SECRET" "$url" || echo $'\n000')
           code=$(printf '%s' "$resp" | tail -1)
           body=$(printf '%s' "$resp" | sed '$d')
@@ -178,7 +178,7 @@ runs:
           '{repo: $repo, prod_version: $prod_version, tested: $tested}')
 
         echo "Reporting staging: $REPO tested against $(printf '%s' "$tested" | jq -r 'length') backend(s)"
-        curl -fsS -X POST "$CI_DASHBOARD_BASE/webhooks/release-wave/frontend-test-report" \
+        curl -A "ippoan-ci/1.0 (${GITHUB_REPOSITORY})" -fsS -X POST "$CI_DASHBOARD_BASE/webhooks/release-wave/frontend-test-report" \
           -H "X-Release-Wave-Webhook-Secret: $WEBHOOK_SECRET" \
           -H "Content-Type: application/json" \
           -d "$payload"

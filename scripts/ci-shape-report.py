@@ -240,7 +240,7 @@ def post(payload: dict[str, object], dashboard: str, secret: str) -> int:
         headers={
             "Content-Type": "application/json",
             "X-CI-Shape-Secret": secret,
-            "User-Agent": "ci-shape-report",
+            "User-Agent": "ippoan-ci/1.0 (ci-shape-report)",
         },
     )
     try:

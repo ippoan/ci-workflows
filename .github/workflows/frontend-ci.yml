@@ -1091,7 +1091,7 @@ jobs:
           image="$BACKEND_IMAGE"
           if [[ -z "$image" && -n "$WEBHOOK_SECRET" ]]; then
             url="$CI_DASHBOARD_BASE/webhooks/release-wave/backend-current-image?repo=$BACKEND_REPO"
-            resp=$(curl -sS -w '\n%{http_code}' \
+            resp=$(curl -A "ippoan-ci/1.0 (${GITHUB_REPOSITORY})" -sS -w '\n%{http_code}' \
               -H "X-Release-Wave-Webhook-Secret: $WEBHOOK_SECRET" "$url" || echo $'\n000')
             code=$(printf '%s' "$resp" | tail -1)
             body=$(printf '%s' "$resp" | sed '$d')
@@ -1204,7 +1204,7 @@ jobs:
         env:
           SMOKE_URL: ${{ inputs.staging_smoke_url }}
         run: |
-          code=$(curl -fsS -o /dev/null -w '%{http_code}' "$SMOKE_URL" || true)
+          code=$(curl -A "ippoan-ci/1.0 (${GITHUB_REPOSITORY})" -fsS -o /dev/null -w '%{http_code}' "$SMOKE_URL" || true)
           if [ "$code" != "200" ]; then
             echo "::error::staging smoke check failed (HTTP ${code:-none}); not reporting compatibility."
             exit 1
@@ -1922,7 +1922,7 @@ jobs:
             '{repo: $repo, version_id: $version_id, tag: $tag, preview_url: $preview_url, worker_name: $worker_name}
              | with_entries(select(.value != ""))')
           echo "reporting pending release: repo=$REPO worker=${REPORT_WORKER_NAME:-"(none)"} version_id=$VID tag=$TAG"
-          curl -fsS -X POST "$CI_DASHBOARD_BASE/webhooks/release-wave/pending-release" \
+          curl -A "ippoan-ci/1.0 (${GITHUB_REPOSITORY})" -fsS -X POST "$CI_DASHBOARD_BASE/webhooks/release-wave/pending-release" \
             -H "X-Release-Wave-Webhook-Secret: $RELEASE_WAVE_WEBHOOK_SECRET" \
             -H "Content-Type: application/json" \
             -d "$payload" || echo "::warning::pending-release report failed (best-effort)"
@@ -2086,7 +2086,7 @@ jobs:
             '{repo: $repo, versions: $versions}
              + (if $worker != "" then {worker_name: $worker} else {} end)')
           echo "reporting traffic split: repo=$REPO worker=${REPORT_WORKER_NAME:-"(none)"} versions=$versions"
-          curl -fsS -X POST "$CI_DASHBOARD_BASE/webhooks/release-wave/traffic-report" \
+          curl -A "ippoan-ci/1.0 (${GITHUB_REPOSITORY})" -fsS -X POST "$CI_DASHBOARD_BASE/webhooks/release-wave/traffic-report" \
             -H "X-Release-Wave-Webhook-Secret: $RELEASE_WAVE_WEBHOOK_SECRET" \
             -H "Content-Type: application/json" \
             -d "$payload"
