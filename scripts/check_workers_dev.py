@@ -27,7 +27,6 @@ ALLOWED = {
     "alc-recorder-staging": "同上 (staging)",
     "cf-billing-monitor": "CI と手動の /trigger が使う (独自ドメイン無し)",
     "auth-worker-staging": "CI の secret fingerprint 検査が使う",
-    "ui-preview": "preview の配信元",
     "alc-dtako-staging": "結合テスト用。Cloudflare Access で保護",
     "alc-vein-staging": "結合テスト用。Cloudflare Access で保護",
 }
