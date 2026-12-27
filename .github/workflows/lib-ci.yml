@@ -246,7 +246,8 @@ jobs:
   # so GitHub fires the merge once required_checks (typecheck + test)
   # clear. The `if:` guards ensure:
   #   - PR event only (auto-merge has no meaning for push to main).
-  #   - PR is not a draft (drafts should not merge).
+  #   - Drafts are let through so that the nested secret scan also runs on
+  #     them; auto-merge.yml itself never queues a merge for a draft.
   #   - typecheck + test succeeded (lint skipped is fine — it's optional).
   # `always()` is required so this job runs even when an upstream job is
   # skipped (e.g. lint auto-skip); without it the whole job is skipped by
@@ -257,7 +258,6 @@ jobs:
     if: >-
       always() &&
       github.event_name == 'pull_request' &&
-      github.event.pull_request.draft == false &&
       needs.typecheck.result == 'success' &&
       needs.test.result == 'success' &&
       (needs.lint.result == 'success' || needs.lint.result == 'skipped')

@@ -1,6 +1,7 @@
 name: Gitleaks
 
-# Reusable workflow: 秘密情報の混入チェック (全履歴スキャン)。
+# Reusable workflow: 秘密情報の混入チェック。pull_request では PR で足された commit
+# 範囲だけ、それ以外の event では全履歴を見る。
 # gitleaks-action は org 利用でライセンスキーが要るため、公式 release の
 # バイナリ (バージョン固定 + sha256 検証) を直接実行する。
 #
@@ -14,8 +15,9 @@ name: Gitleaks
 #       with:
 #         config_path: .gitleaks.toml    # optional (省略時は ci-workflows の config/gitleaks.toml)
 #
-# PR で足された commit 範囲の検査は auto-merge.yml が既定で行う (caller 不要)。
-# こちらは全履歴を見たいとき用 (定期実行・履歴を書き換えた後の確認)。
+# auto-merge.yml を呼ぶ repo では、PR の検査はそちらが既定で行う (caller 不要)。
+# こちらは、手で merge する repo の PR と、全履歴を見たいとき用 (定期実行・履歴を
+# 書き換えた後の確認)。PR で呼ぶときは caller の `on` に paths を付けないこと。
 
 on:
   workflow_call:
@@ -62,9 +64,22 @@ jobs:
             "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${tarball}"
           echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$tarball" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" gitleaks
-      - name: Scan full history
+      - name: Scan (PR range or full history)
         env:
           CONFIG_PATH: ${{ inputs.config_path || '_ci-workflows/config/gitleaks.toml' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/gitleaks" git . -c "$CONFIG_PATH" --redact=100 --no-banner --exit-code 1
+          report="$RUNNER_TEMP/gitleaks.json"
+          range=()
+          if [ -n "$HEAD_SHA" ]; then range=(--log-opts="${BASE_SHA}..${HEAD_SHA}"); fi
+          rc=0
+          "$RUNNER_TEMP/gitleaks" git . "${range[@]}" -c "$CONFIG_PATH" \
+            --redact=100 --no-banner --exit-code 1 \
+            --report-format json -r "$report" || rc=$?
+          if [ "$rc" -eq 1 ] && [ -s "$report" ]; then
+            # 値は --redact で伏せてある。場所とルールだけを annotation にする。
+            jq -r '.[] | "::error file=\(.File),line=\(.StartLine),title=gitleaks (\(.RuleID))::秘密情報らしき値を検出 (commit \(.Commit[0:7])、fingerprint \(.Fingerprint))"' "$report"
+          fi
+          exit "$rc"

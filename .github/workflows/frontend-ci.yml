@@ -2285,10 +2285,11 @@ jobs:
   auto-merge:
     name: Auto Merge
     needs: [test, typecheck, integration-test, branch-protection, secret-verify-required, secret-verify, deploy-staging-immediate, deploy-staging-upload, deploy-staging-flip]
+    # draft はここで弾かない: 中の Secret Scan (gitleaks) は draft でも走らせる。
+    # merge を queue する job は auto-merge.yml 側が draft を弾く。
     if: >-
       always() &&
       github.event_name == 'pull_request' &&
-      github.event.pull_request.draft == false &&
       (needs.test.result == 'success' || needs.test.result == 'skipped') &&
       needs.typecheck.result == 'success' &&
       (needs.integration-test.result == 'success' || needs.integration-test.result == 'skipped') &&

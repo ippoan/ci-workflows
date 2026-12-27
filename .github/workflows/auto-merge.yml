@@ -113,9 +113,12 @@ jobs:
   # NOTE(#171) の startup_failure には当たらない。新しい scope を足さないこと)。
   # 失敗すると下の auto-merge job は skip され、兄弟 workflow の auto-merge も
   # verify_all_checks でこの check の失敗を見て merge を queue しない。
+  # draft でも走らせる: draft 解除の直後に手で merge されると、スキャンが 1 回も
+  # 走らないまま入るため。merge を queue するのは下の auto-merge job だけで、
+  # そちらは draft では動かない。
   gitleaks:
     name: Secret Scan (gitleaks)
-    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false && inputs.gitleaks
+    if: github.event_name == 'pull_request' && inputs.gitleaks
     runs-on: ubuntu-latest
     permissions:
       contents: read
