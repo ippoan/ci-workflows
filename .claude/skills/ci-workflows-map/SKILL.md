@@ -44,7 +44,8 @@ ippoan + ohishi-exp org 共通の **GitHub Actions reusable workflow 集**。各
 
 | workflow | 役割 |
 |---|---|
-| `auto-merge.yml` | CI 完走後に `gh pr merge --auto` で enable (frontend/lib は内蔵、go/その他は caller から) |
+| `auto-merge.yml` | CI 完走後に `gh pr merge --auto` で enable (frontend/lib は内蔵、go/その他は caller から)。内蔵の `Secret Scan (gitleaks)` は draft でも走る (caller 側の `if` で draft を弾くと走らない) |
+| `gitleaks.yml` | 秘密情報のスキャンだけ。`pull_request` では PR の commit 範囲、それ以外は全履歴。auto-merge.yml を呼ばない (手で merge する) repo 用 |
 | `branch-protection.yml` | Branches API で branch protection を **apply** (preset 適用) |
 | `branch-protection-drift-check.yml` | 設定 drift を検知 |
 | `check-dep-version.yml` | 依存バージョン整合チェック |
