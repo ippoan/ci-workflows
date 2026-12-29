@@ -587,11 +587,13 @@ jobs:
           post-install-script: ${{ inputs.post_install_script }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      # blob だけだと画面に何も出ず、落ちたテストの名前がログに残らない。github-actions は落ちたテストだけを名前と理由つきで出す
       - name: Run test shard
-        run: npx vitest run --coverage --shard=${{ matrix.shard }}/${{ inputs.test_shards }} --reporter=blob
+        run: npx vitest run --coverage --shard=${{ matrix.shard }}/${{ inputs.test_shards }} --reporter=blob --reporter=github-actions
 
-      # .vitest-reports は dot dir なので include-hidden-files が要る
+      # .vitest-reports は dot dir なので include-hidden-files が要る。落ちた shard の blob も残す (落ちた理由を後から読む)
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: vitest-blob-${{ matrix.shard }}
           path: ${{ inputs.working_directory }}/.vitest-reports/
